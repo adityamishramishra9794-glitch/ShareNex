@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#17345f"><title>FileBridge</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#172033;background:#f3f6fb}
+body{margin:0;padding:22px}.wrap{max-width:780px;margin:auto}
+.card{background:white;border:1px solid #e2e8f0;border-radius:16px;padding:18px;margin:14px 0}
+h1{margin:0 0 5px}.muted{color:#667085;font-size:14px}
+input,button{font:inherit;border-radius:9px;padding:11px;border:1px solid #cbd5e1}
+button{background:#17345f;color:white;border:0;cursor:pointer}
+button.secondary{background:#e9eef7;color:#17345f}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row input{flex:1;min-width:140px}
+.item{display:flex;justify-content:space-between;align-items:center;padding:12px 2px;border-bottom:1px solid #edf0f4;gap:10px;overflow-wrap:anywhere}
+.hidden{display:none}.status{min-height:20px}
+</style></head>
+<body><main class="wrap">
+<h1>FileBridge</h1><p class="muted">Permission-based file transfer on your trusted local network.</p>
+<section class="card" id="pairBox"><h3>Connect to a shared computer</h3>
+<p class="muted">Enter the one-time code shown by the host.</p>
+<div class="row"><input id="code" inputmode="numeric" maxlength="6" placeholder="6-digit code"><button id="connect">Connect</button></div>
+<p id="pairMsg" class="muted status"></p></section>
+<section class="card hidden" id="filesBox">
+<div class="row"><h3 id="where">Shared files</h3><button class="secondary" id="up">Up one folder</button></div>
+<div id="items"></div><hr><h3>Upload into this folder</h3>
+<div class="row"><input id="uploadFile" type="file"><button id="upload">Upload</button></div>
+<p id="uploadMsg" class="muted status"></p></section>
+<p class="muted">The host controls the shared folder and can revoke access by stopping sharing.</p>
+</main><script>
+"use strict";
+let token=null, current="";
+const headers=()=>({"X-FileBridge-Token":token});
+const showError=e=>document.getElementById("uploadMsg").textContent=e.message;
+async function pair(){
+ const msg=document.getElementById("pairMsg"); msg.textContent="Connecting…";
+ try{
+  const r=await fetch("/api/pair?code="+encodeURIComponent(document.getElementById("code").value.trim()),{method:"POST"});
+  const d=await r.json(); if(!r.ok)throw Error(d.detail||"Connection failed");
+  token=d.token; document.getElementById("pairBox").classList.add("hidden");
+  document.getElementById("filesBox").classList.remove("hidden"); await load("");
+ }catch(e){msg.textContent=e.message;}
+}
+async function load(path){
+ current=path; const r=await fetch("/api/files?path="+encodeURIComponent(path),{headers:headers()});
+ const d=await r.json(); if(!r.ok)throw Error(d.detail||"Cannot list files");
+ document.getElementById("where").textContent=path||"Shared files";
+ const box=document.getElementById("items"); box.replaceChildren();
+ for(const item of d.items){
+  const row=document.createElement("div");row.className="item";
+  const label=document.createElement("span");label.textContent=(item.is_dir?"📁 ":"📄 ")+item.name;
+  const btn=document.createElement("button");btn.className="secondary";btn.textContent=item.is_dir?"Open":"Download";
+  btn.onclick=()=>{const next=path?path+"/"+item.name:item.name;item.is_dir?load(next).catch(showError):download(next).catch(showError);};
+  row.append(label,btn);box.append(row);
+ }
+}
+async function download(path){
+ const r=await fetch("/api/download?path="+encodeURIComponent(path),{headers:headers()});
+ if(!r.ok)throw Error("Download failed");const blob=await r.blob();const url=URL.createObjectURL(blob);
+ const a=document.createElement("a");a.href=url;a.download=path.split("/").pop();document.body.append(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function upload(){
+ const f=document.getElementById("uploadFile").files[0];if(!f){showError(Error("Choose a file first."));return;}
+ const form=new FormData();form.append("file",f);
+ const r=await fetch("/api/upload?path="+encodeURIComponent(current),{method:"POST",headers:headers(),body:form});
+ const d=await r.json();if(!r.ok)throw Error(d.detail||"Upload failed");
+ document.getElementById("uploadMsg").textContent="Uploaded: "+d.saved;
+ document.getElementById("uploadFile").value="";await load(current);
+}
+document.getElementById("connect").onclick=pair;
+document.getElementById("up").onclick=()=>{if(current){const p=current.split("/");p.pop();load(p.join("/")).catch(showError);}};
+document.getElementById("upload").onclick=()=>upload().catch(showError);
+document.getElementById("code").onkeydown=e=>{if(e.key==="Enter")pair();};
+</script></body></html>
